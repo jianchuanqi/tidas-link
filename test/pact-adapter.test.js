@@ -124,3 +124,24 @@ test("the repository PCF example exports as a valid PACT payload", () => {
 
   assert.equal(validationResult(pactValidate, payload).valid, true);
 });
+
+test("PACT validates the cell footprint converted from grams", () => {
+  const result = readJson(
+    path.join(projectRoot, "examples", "battery-cell-pcf.json"),
+  );
+  for (const item of result.impactResults) {
+    Object.assign(item, { value: "74200", unit: "g CO2e" });
+  }
+  const payload = toPact(
+    result,
+    { specVersion: "3.0.0", created: "2026-05-27T00:00:00Z" },
+    { pactValidate },
+  );
+  assert.equal(payload.pcf.pcfExcludingBiogenicUptake, "74.2");
+  const { result: restored } = fromPact(payload, { pactValidate });
+  assert.equal(restored.impactResults.length, 3);
+  for (const item of restored.impactResults) {
+    assert.equal(item.value, "74.2");
+    assert.equal(item.unit, "kg CO2e");
+  }
+});
