@@ -218,9 +218,32 @@ function pactStatusToLink(status) {
 }
 
 function linkStatusToPact(status) {
-  return status === "active" || status === "draft"
-    ? "Active"
-    : "Deprecated";
+  if (status === "active") return "Active";
+  if (status === "superseded") return "Deprecated";
+  throw new Error(`PACT cannot represent resultStatus: ${status}`);
+}
+
+// PACT declares one factor list for the entire footprint. Import applies
+// that same list to every mapped impact, so never pool different methods.
+function pactFactors(impacts) {
+  let version;
+  for (const item of impacts) {
+    const mapped = resultFieldMappings.some(
+      (field) => field.target === "impactResults" &&
+        (item.resultItemId === field.resultItemId || item.indicator === field.indicator),
+    );
+    if (!mapped) continue;
+    const method = item.method;
+    if (item.impactCategory !== "climate change" || method.name !== "IPCC" ||
+        method.reference !== undefined) {
+      throw new Error(`Unsupported PACT impact method for ${item.resultItemId}`);
+    }
+    if (version !== undefined && version !== method.version) {
+      throw new Error("PACT requires identical IPCC versions across mapped impacts");
+    }
+    version = method.version;
+  }
+  return version.split(",").map((value) => value.trim());
 }
 
 function impactMethod(pcf) {
@@ -448,6 +471,9 @@ function pactVerification(value) {
   if (value === undefined) {
     return undefined;
   }
+  if (value.status !== "third-party") {
+    throw new Error(`PACT cannot represent verification.status: ${value.status}`);
+  }
   const output = structuredClone(value);
   delete output.status;
   if (output.coverage === "product footprint") {
@@ -481,19 +507,6 @@ function toPact(result, bindingMetadata, context = {}) {
   }
 
   const details = detailsFromResult(result);
-  const methodVersions = [
-    ...new Set(
-      result.impactResults
-        .filter(
-          (item) =>
-            item.impactCategory === "climate change" &&
-            item.method?.name === "IPCC",
-        )
-        .flatMap((item) =>
-          item.method.version.split(",").map((value) => value.trim()),
-        ),
-    ),
-  ];
   const pcf = compactObject({
     declaredUnitOfMeasurement: result.referenceQuantity.unit,
     declaredUnitAmount: result.referenceQuantity.amount,
@@ -517,7 +530,7 @@ function toPact(result, bindingMetadata, context = {}) {
         .map((field) => [field, details[field]])
         .filter(([, value]) => value !== undefined),
     ),
-    ipccCharacterizationFactors: methodVersions,
+    ipccCharacterizationFactors: pactFactors(result.impactResults),
     crossSectoralStandards: result.modeling?.standards,
     productOrSectorSpecificRules: nonEmptyArray(
       pactProductRules(result, details),

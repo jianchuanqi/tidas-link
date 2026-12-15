@@ -44,3 +44,11 @@ node bindings/pact-v3.0.3/adapter.js export \
 
 PACT REST、OAuth2、CloudEvents、分页和错误处理要求已经完成范围梳理，
 由具体 Binding 服务或业务系统实现。
+
+## 导出限制
+
+- PACT 对整份足迹声明一组表征因子。各映射气候结果须使用 IPCC 且版本声明一致。
+  导入时以逗号和空格连接多个版本。无法随结果传递的独立方法引用会导致导出失败。
+- 仅支持 active ↔ Active 和 superseded ↔ Deprecated。草稿、已撤回结果均拒绝导出。
+- 核验信息可以省略。提供时仅接受第三方核验，其他声明无法按现有规则原样回读。
+- 原始修订号没有无损映射。导入时 resultVersion 取自 created，不能据此恢复原修订号。
