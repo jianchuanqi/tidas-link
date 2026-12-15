@@ -6,6 +6,7 @@ const { execFileSync } = require("node:child_process");
 const test = require("node:test");
 const {
   assessTidasUpstream,
+  compareJson,
 } = require("../scripts/lib/upstream-assessment");
 const {
   validateDecision,
@@ -134,6 +135,7 @@ test("the recorded assessment covers every required TIDAS-Link and SSCM surface"
       "tidas-e26953d-to-073e182.json",
     ),
   );
+  validateDecision(assessment);
   assert.equal(assessment.decision.status, "synchronized");
   assert.equal(
     assessment.architectureBaseline.version,
@@ -183,3 +185,95 @@ test("a manual-review result cannot be selected as the synchronized baseline", (
     /explicit compatibility classification/,
   );
 });
+
+test("ordinary arrays compare entries at equal length and flag length changes", () => {
+  assert.deepEqual(compareJson([1], [1]), []);
+  assert.equal(compareJson([1], [2])[0].instancePath, "/0");
+  assert.equal(compareJson([1], [1, 2])[0].classification, "manual-review");
+});
+
+test("title annotations remain documentation inside a named property", () => {
+  const nested = { properties: { properties: { title: "Label" } } };
+  const empty = { properties: { properties: {} } };
+  assert.equal(compareJson(nested, empty)[0].classification, "documentation-only");
+  const before = { properties: { title: { title: "Old" } } };
+  const after = { properties: { title: { title: "New" } } };
+  assert.equal(compareJson(before, after)[0].classification, "documentation-only");
+});
+
+test("named title entries follow property and definition rules", () => {
+  for (const key of ["properties", "$defs"]) {
+    const empty = { [key]: {} };
+    const named = { [key]: { title: true } };
+    assert.equal(compareJson(named, empty)[0].classification, "breaking");
+    assert.equal(compareJson(empty, named)[0].classification, "additive-compatible");
+    const restricted = { [key]: { title: false } };
+    assert.equal(compareJson(named, restricted)[0].classification, "breaking");
+  }
+});
+
+test("new schemas must parse before being classified as additive", (t) => {
+  const { root, baseline } = temporaryTidasRepository();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = "static/schemas/new.json";
+  fs.writeFileSync(path.join(root, file), "{");
+  git(root, ["add", "--", file]);
+  const invalid = commit(root, "add malformed schema");
+  assert.throws(() => assessTidasUpstream(root, baseline, invalid), SyntaxError);
+  writeJson(root, file, {});
+  git(root, ["add", "--", file]);
+  const valid = commit(root, "repair schema");
+  assert.equal(
+    assessTidasUpstream(root, baseline, valid).schemaCompatibility,
+    "additive-compatible",
+  );
+});
+
+for (const separate of [false, true]) {
+  test(`breaking changes cannot hide manual review in ${separate ? "another" : "the same"} file`, (t) => {
+    const { root } = temporaryTidasRepository();
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const schema = readJson(path.join(root, "static/schemas/example.json"));
+    schema.allOf = [{}];
+    if (separate) {
+      writeJson(root, "static/schemas/removed.json", {});
+      git(root, ["add", "--", "static/schemas/removed.json"]);
+    }
+    writeJson(root, "static/schemas/example.json", schema);
+    const from = commit(root, "prepare mixed changes");
+    if (separate) {
+      git(root, ["rm", "static/schemas/removed.json"]);
+    } else {
+      delete schema.properties.locator;
+    }
+    writeJson(root, "static/schemas/example.json", schema);
+    const breaking = commit(root, "breaking change only");
+    schema.allOf.push({});
+    writeJson(root, "static/schemas/example.json", schema);
+    const to = commit(root, "combine breaking and uncertain changes");
+    const detection = assessTidasUpstream(root, from, to);
+    assert.equal(detection.schemaCompatibility, "breaking");
+    const assessment = {
+      source: { previousCommit: from, candidateCommit: to },
+      detection,
+      decision: {
+        compatibility: "breaking",
+        status: "synchronized",
+        migrationCompleted: true,
+        deprecationRequired: true,
+      },
+      tidasLinkImpact: ["schemas", "bindings", "examples", "validators"]
+        .map((surface) => ({ surface, status: "unaffected" })),
+      sscmImpactMatrix: [
+        "contracts", "connector-plugin", "exchange-platform", "edl-platform", "managed-profile",
+      ].map((scope) => ({ scope, status: "unaffected" })),
+    };
+    assert.throws(
+      () => validateDecision(assessment),
+      /explicit compatibility classification/,
+    );
+    assessment.source.candidateCommit = breaking;
+    assessment.detection = assessTidasUpstream(root, from, breaking);
+    assert.doesNotThrow(() => validateDecision(assessment));
+  });
+}

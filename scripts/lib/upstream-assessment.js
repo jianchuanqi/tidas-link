@@ -230,40 +230,34 @@ function compareArray(before, after, pathParts) {
       compareJson(value, after[index], [...pathParts, index]),
     );
   }
-  if (JSON.stringify(before) === JSON.stringify(after)) {
-    return [];
-  }
   return [
     difference(pathParts, "array-changed", "manual-review", before, after),
   ];
 }
 
-function classifyAddedKey(pathParts) {
-  const key = pathParts.at(-1);
-  const parentKey = pathParts.at(-2);
-  if (DOCUMENTATION_KEYS.has(key)) {
-    return "documentation-only";
+function isNamedEntry(pathParts) {
+  // A property can itself be named "properties" or "$defs".
+  let inMap = false;
+  for (let i = pathParts.length - 2; i >= 0; i--) {
+    if (pathParts[i] !== "properties" && pathParts[i] !== "$defs") break;
+    inMap = !inMap;
   }
-  if (parentKey === "properties" || parentKey === "$defs") {
-    return "additive-compatible";
-  }
-  if (CONSTRAINT_KEYS.has(key)) {
-    return "breaking";
-  }
-  return "manual-review";
+  return inMap;
 }
 
-function classifyRemovedKey(pathParts) {
+function classifyKey(pathParts, change) {
   const key = pathParts.at(-1);
-  const parentKey = pathParts.at(-2);
+  if (isNamedEntry(pathParts)) {
+    return change === "added" ? "additive-compatible" : "breaking";
+  }
   if (DOCUMENTATION_KEYS.has(key)) {
     return "documentation-only";
   }
-  if (parentKey === "properties" || parentKey === "$defs") {
+  if (change === "changed") {
     return "breaking";
   }
   if (CONSTRAINT_KEYS.has(key)) {
-    return "compatible-relaxation";
+    return change === "added" ? "breaking" : "compatible-relaxation";
   }
   return "manual-review";
 }
@@ -289,7 +283,7 @@ function compareJson(before, after, pathParts = []) {
           difference(
             childPath,
             "added",
-            classifyAddedKey(childPath),
+            classifyKey(childPath, "added"),
             undefined,
             after[key],
           ),
@@ -299,7 +293,7 @@ function compareJson(before, after, pathParts = []) {
           difference(
             childPath,
             "removed",
-            classifyRemovedKey(childPath),
+            classifyKey(childPath, "removed"),
             before[key],
             undefined,
           ),
@@ -313,10 +307,7 @@ function compareJson(before, after, pathParts = []) {
   if (Object.is(before, after)) {
     return [];
   }
-  const key = pathParts.at(-1);
-  const classification = DOCUMENTATION_KEYS.has(key)
-    ? "documentation-only"
-    : "breaking";
+  const classification = classifyKey(pathParts, "changed");
   return [difference(pathParts, "changed", classification, before, after)];
 }
 
@@ -331,14 +322,15 @@ function highestClassification(classifications) {
 
 function schemaChange(root, fromCommit, toCommit, change) {
   if (change.status === "A") {
-    const afterSha256 = sha256(
-      git(root, ["show", `${toCommit}:${change.path}`], { encoding: "buffer" }),
-    );
+    const content = git(root, ["show", `${toCommit}:${change.path}`], {
+      encoding: "buffer",
+    });
+    JSON.parse(content.toString("utf8"));
     return {
       path: change.path,
       status: change.status,
       classification: "additive-compatible",
-      afterSha256,
+      afterSha256: sha256(content),
       differences: [],
     };
   }
