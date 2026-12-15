@@ -51,19 +51,24 @@ test("SCI-09: every mapping checks its own quantity and preserves decimals", () 
       assert.equal(convert(result).pcf[pactField], item.value);
       continue;
     }
+    const sign = [
+      "landManagementBiogenicCO2Removals", "biogenicCO2Uptake",
+      "ccsTechnologicalCO2Capture", "technologicalCO2Removals",
+    ].includes(pactField) ? "-" : "";
     for (const [prefix, value, expected] of [
       ["g", "0.01234567890123456789", "0.00001234567890123456789"],
       ["t", 0, "0"],
       ["t", "1.234567890123456789", "1234.567890123456789"],
     ]) {
       item.unit = unit.replace(/^kg/, prefix);
-      item.value = value;
+      item.value = value === 0 ? 0 : sign + value;
       const payload = convert(result);
-      assert.equal(payload.pcf[pactField], expected);
+      const normalized = value === 0 ? "0" : sign + expected;
+      assert.equal(payload.pcf[pactField], normalized);
       const restored = fromPact(payload, context).result[target]
         .find((entry) => entry.resultItemId === resultItemId);
       assert.equal(restored.unit, unit);
-      assert.equal(restored.value, expected);
+      assert.equal(restored.value, normalized);
     }
   }
 });
