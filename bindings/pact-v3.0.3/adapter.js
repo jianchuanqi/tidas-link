@@ -335,13 +335,30 @@ function verificationFromPact(value) {
   };
 }
 
-function fromPact(payload, context = {}) {
+function assertValidPact(payload, context) {
   const pactValidate =
     context.pactValidate || createPactProductFootprintValidator();
   const pactValidation = validationResult(pactValidate, payload);
   if (!pactValidation.valid) {
     throw new Error(formatValidationErrors(pactValidation.errors));
   }
+}
+
+function assertValidLink(result, context) {
+  const linkContext = context.linkContext || linkSchemaContext();
+  const linkValidation = validateLinkPayload(result, linkContext);
+  if (!linkValidation.valid) {
+    throw new Error(
+      formatValidationErrors([
+        ...linkValidation.schema.errors,
+        ...linkValidation.semantic.errors,
+      ]),
+    );
+  }
+}
+
+function fromPact(payload, context = {}) {
+  assertValidPact(payload, context);
 
   const pcf = payload.pcf;
   const extension = pactDetailsExtension(payload);
@@ -408,16 +425,7 @@ function fromPact(payload, context = {}) {
     lcaExtensions: extension ? [extension] : undefined,
   });
 
-  const linkContext = context.linkContext || linkSchemaContext();
-  const linkValidation = validateLinkPayload(result, linkContext);
-  if (!linkValidation.valid) {
-    throw new Error(
-      formatValidationErrors([
-        ...linkValidation.schema.errors,
-        ...linkValidation.semantic.errors,
-      ]),
-    );
-  }
+  assertValidLink(result, context);
 
   return {
     result,
@@ -524,16 +532,7 @@ function nonEmptyArray(value) {
 }
 
 function toPact(result, bindingMetadata, context = {}) {
-  const linkContext = context.linkContext || linkSchemaContext();
-  const linkValidation = validateLinkPayload(result, linkContext);
-  if (!linkValidation.valid) {
-    throw new Error(
-      formatValidationErrors([
-        ...linkValidation.schema.errors,
-        ...linkValidation.semantic.errors,
-      ]),
-    );
-  }
+  assertValidLink(result, context);
   if (result.resultType !== "lcia" || result.profile !== "pcf") {
     throw new Error("PACT export requires a TIDAS Link PCF profile");
   }
@@ -634,12 +633,7 @@ function toPact(result, bindingMetadata, context = {}) {
     extensions: bindingMetadata.extensions,
   });
 
-  const pactValidate =
-    context.pactValidate || createPactProductFootprintValidator();
-  const pactValidation = validationResult(pactValidate, payload);
-  if (!pactValidation.valid) {
-    throw new Error(formatValidationErrors(pactValidation.errors));
-  }
+  assertValidPact(payload, context);
   return payload;
 }
 

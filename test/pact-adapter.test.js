@@ -31,6 +31,54 @@ function officialExample(number) {
   );
 }
 
+test("both conversions validate the actual input before the output", () => {
+  const calls = [];
+  const record = (kind) => (value) => {
+    calls.push([kind, value]);
+    return true;
+  };
+  const context = {
+    pactValidate: record("PACT"),
+    linkContext: { validatePcf: record("Link") },
+  };
+  const source = officialExample(1);
+  const { result, bindingMetadata } = fromPact(source, context);
+  const output = toPact(result, bindingMetadata, context);
+
+  assert.deepEqual(calls.map(([kind]) => kind), ["PACT", "Link", "Link", "PACT"]);
+  assert.equal(calls[0][1], source);
+  assert.equal(calls[1][1], result);
+  assert.equal(calls[2][1], result);
+  assert.equal(calls[3][1], output);
+  assert.deepEqual(fromPact(source), { result, bindingMetadata });
+  assert.deepEqual(toPact(result, bindingMetadata), output);
+});
+
+test("both conversions stop at the first invalid input or output", () => {
+  const source = officialExample(1);
+  const { result, bindingMetadata } = fromPact(source);
+  const reject = () => false;
+  reject.errors = [{ instancePath: "/field", message: "invalid" }];
+  const pactError = { message: "/field invalid" };
+  assert.throws(() => fromPact(source, {
+    pactValidate: reject,
+    get linkContext() { assert.fail("unexpected Link validation"); },
+  }), pactError);
+  assert.throws(() => toPact(result, bindingMetadata, { pactValidate: reject }), pactError);
+
+  source.pcf.referencePeriodEnd = source.pcf.referencePeriodStart;
+  result.referencePeriod.end = result.referencePeriod.start;
+  const linkContext = { validatePcf: reject };
+  const linkError = {
+    message: "/field invalid\n/referencePeriod/end must be later than the period start",
+  };
+  assert.throws(() => fromPact(source, { pactValidate: () => true, linkContext }), linkError);
+  assert.throws(() => toPact(result, undefined, {
+    linkContext,
+    get pactValidate() { assert.fail("unexpected PACT validation"); },
+  }), linkError);
+});
+
 test("all official PACT examples import as TIDAS Link PCF profiles", () => {
   for (const number of [1, 2, 3, 4]) {
     const { result } = fromPact(officialExample(number), {
