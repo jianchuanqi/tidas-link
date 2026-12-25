@@ -95,6 +95,7 @@ const resultFieldMappings = [
   },
   {
     pactField: "landManagementBiogenicCO2Removals",
+    nonPositive: true,
     resultItemId: "pact-land-management-biogenic-co2-removals",
     target: "impactResults",
     impactCategory: "climate change",
@@ -103,6 +104,7 @@ const resultFieldMappings = [
   },
   {
     pactField: "biogenicCO2Uptake",
+    nonPositive: true,
     resultItemId: "pact-biogenic-co2-uptake",
     target: "impactResults",
     impactCategory: "climate change",
@@ -157,17 +159,19 @@ const resultFieldMappings = [
   },
   {
     pactField: "ccsTechnologicalCO2Capture",
+    nonPositive: true,
     resultItemId: "pact-ccs-technological-co2-capture",
     target: "reportedParameters",
     indicator: "CCS technological CO2 capture",
-    unit: "kg CO2",
+    unit: "kg CO2e",
   },
   {
     pactField: "technologicalCO2Removals",
+    nonPositive: true,
     resultItemId: "pact-technological-co2-removals",
     target: "reportedParameters",
     indicator: "technological CO2 removals",
-    unit: "kg CO2",
+    unit: "kg CO2e",
   },
   {
     pactField: "ccuCarbonContent",
@@ -230,6 +234,16 @@ function impactMethod(pcf) {
   };
 }
 
+// PACT 3.0.3 NegativeOrZeroDecimal also matches a trailing zero in "1000".
+// Inspect the significand without rounding tiny positive values to zero.
+function checkSign(mapping, value) {
+  if (!mapping.nonPositive) return;
+  const significand = String(value).split(/[eE]/, 1)[0];
+  if (!significand.startsWith("-") && /[1-9]/.test(significand)) {
+    throw new Error(`${mapping.pactField}: expected a nonpositive value`);
+  }
+}
+
 function pactResults(pcf) {
   const output = {
     impactResults: [],
@@ -239,6 +253,7 @@ function pactResults(pcf) {
     if (pcf[mapping.pactField] === undefined) {
       continue;
     }
+    checkSign(mapping, pcf[mapping.pactField]);
     const item = {
       resultItemId: mapping.resultItemId,
       value: pcf[mapping.pactField],
@@ -415,12 +430,60 @@ function fromPact(payload, context = {}) {
   };
 }
 
+// Shift decimal digits directly so long decimal strings never pass through Number.
+function shiftDecimal(value, shift, field) {
+  const [, sign, whole, fraction = "", exponent = "0"] =
+    /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(String(value));
+  // Bound zero padding for scientific notation supplied by the caller.
+  if (Math.abs(Number(exponent)) > 10000 ||
+      (typeof value === "number" && Math.abs(value) > Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`${field}: use a plain decimal string for this magnitude`);
+  }
+  const digits = whole + fraction;
+  const point = whole.length + Number(exponent) + shift;
+  const integer = point <= 0 ? "0" : digits.padEnd(point, "0").slice(0, point);
+  const decimal = point < 0 ? "0".repeat(-point) + digits : digits.slice(point);
+  let end = decimal.length;
+  while (end && decimal[end - 1] === "0") end--;
+  const tail = decimal.slice(0, end);
+  return sign + integer.replace(/^0+(?=\d)/, "") + (tail ? "." + tail : "");
+}
+
 function resultValue(result, mapping) {
-  return (result[mapping.target] || []).find(
+  const matches = (result[mapping.target] || []).filter(
     (item) =>
       item.resultItemId === mapping.resultItemId ||
       item.indicator === mapping.indicator,
-  )?.value;
+  );
+  if (!matches.length) return undefined;
+  const { pactField, unit } = mapping;
+  if (matches.length > 1) {
+    throw new Error(`${pactField}: ambiguous result items`);
+  }
+  const [item] = matches;
+  const conflictingId = resultFieldMappings.some(
+    (other) => other !== mapping && other.resultItemId === item.resultItemId,
+  );
+  if (conflictingId) throw new Error(`${pactField}: conflicting result identifier`);
+
+  checkSign(mapping, item.value);
+  const value = convertUnit(item, unit, pactField);
+  checkSign(mapping, value);
+  return value;
+}
+
+function convertUnit(item, unit, pactField) {
+  if (item.unit === unit) {
+    return typeof item.value === "string" && !/[eE]/.test(item.value)
+      ? item.value
+      : shiftDecimal(item.value, 0, pactField);
+  }
+  if (unit.startsWith("kg ")) {
+    const quantity = unit.slice(2);
+    if (item.unit === "g" + quantity) return shiftDecimal(item.value, -3, pactField);
+    if (item.unit === "t" + quantity) return shiftDecimal(item.value, 3, pactField);
+  }
+  throw new Error(`${pactField}: unsupported unit, expected ${unit}`);
 }
 
 function detailsFromResult(result) {
