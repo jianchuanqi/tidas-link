@@ -222,9 +222,27 @@ function pactStatusToLink(status) {
 }
 
 function linkStatusToPact(status) {
-  return status === "active" || status === "draft"
-    ? "Active"
-    : "Deprecated";
+  if (status === "active") return "Active";
+  if (status === "superseded") return "Deprecated";
+  throw new Error(`PACT cannot represent resultStatus: ${status}`);
+}
+
+// PACT declares one factor list for the entire footprint. Import applies
+// that same list to every mapped impact, so never pool different methods.
+function pactFactors(impacts) {
+  let version;
+  for (const item of impacts) {
+    const method = item.method;
+    if (item.impactCategory !== "climate change" || method.name !== "IPCC" ||
+        method.reference !== undefined) {
+      throw new Error(`Unsupported PACT impact method for ${item.resultItemId}`);
+    }
+    if (version !== undefined && version !== method.version) {
+      throw new Error("PACT requires identical IPCC versions across mapped impacts");
+    }
+    version = method.version;
+  }
+  return version.split(",").map((value) => value.trim());
 }
 
 function impactMethod(pcf) {
@@ -457,14 +475,14 @@ function shiftDecimal(value, shift, field) {
   return sign + integer.replace(/^0+(?=\d)/, "") + (tail ? "." + tail : "");
 }
 
-function resultValue(result, mapping) {
+function selectResult(result, mapping) {
   const matches = (result[mapping.target] || []).filter(
     (item) =>
       item.resultItemId === mapping.resultItemId ||
       item.indicator === mapping.indicator,
   );
   if (!matches.length) return undefined;
-  const { pactField, unit } = mapping;
+  const { pactField } = mapping;
   if (matches.length > 1) {
     throw new Error(`${pactField}: ambiguous result items`);
   }
@@ -474,10 +492,23 @@ function resultValue(result, mapping) {
   );
   if (conflictingId) throw new Error(`${pactField}: conflicting result identifier`);
 
-  checkSign(mapping, item.value);
-  const value = convertUnit(item, unit, pactField);
-  checkSign(mapping, value);
-  return value;
+  return item;
+}
+
+function exportResults(result) {
+  const values = {};
+  const impacts = [];
+  for (const mapping of resultFieldMappings) {
+    const item = selectResult(result, mapping);
+    if (!item) continue;
+    const { pactField, unit } = mapping;
+    checkSign(mapping, item.value);
+    const value = convertUnit(item, unit, pactField);
+    checkSign(mapping, value);
+    values[pactField] = value;
+    if (mapping.target === "impactResults") impacts.push(item);
+  }
+  return { ...values, ipccCharacterizationFactors: pactFactors(impacts) };
 }
 
 function convertUnit(item, unit, pactField) {
@@ -519,6 +550,9 @@ function pactVerification(value) {
   if (value === undefined) {
     return undefined;
   }
+  if (value.status !== "third-party") {
+    throw new Error(`PACT cannot represent verification.status: ${value.status}`);
+  }
   const output = structuredClone(value);
   delete output.status;
   if (output.coverage === "product footprint") {
@@ -543,19 +577,6 @@ function toPact(result, bindingMetadata, context = {}) {
   }
 
   const details = detailsFromResult(result);
-  const methodVersions = [
-    ...new Set(
-      result.impactResults
-        .filter(
-          (item) =>
-            item.impactCategory === "climate change" &&
-            item.method?.name === "IPCC",
-        )
-        .flatMap((item) =>
-          item.method.version.split(",").map((value) => value.trim()),
-        ),
-    ),
-  ];
   const pcf = compactObject({
     declaredUnitOfMeasurement: result.referenceQuantity.unit,
     declaredUnitAmount: result.referenceQuantity.amount,
@@ -566,20 +587,12 @@ function toPact(result, bindingMetadata, context = {}) {
     geographyCountry: result.geography?.country,
     geographyCountrySubdivision: result.geography?.countrySubdivision,
     boundaryProcessesDescription: result.systemBoundary.description,
-    ...Object.fromEntries(
-      resultFieldMappings
-        .map((mapping) => [
-          mapping.pactField,
-          resultValue(result, mapping),
-        ])
-        .filter(([, value]) => value !== undefined),
-    ),
+    ...exportResults(result),
     ...Object.fromEntries(
       detailFields
         .map((field) => [field, details[field]])
         .filter(([, value]) => value !== undefined),
     ),
-    ipccCharacterizationFactors: methodVersions,
     crossSectoralStandards: result.modeling?.standards,
     productOrSectorSpecificRules: nonEmptyArray(
       pactProductRules(result, details),
