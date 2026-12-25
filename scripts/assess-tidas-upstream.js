@@ -36,7 +36,12 @@ function validateDecision(assessment) {
     "An assessment selected by the compatibility baseline must be synchronized",
   );
   if (
-    assessment.detection.schemaCompatibility === "manual-review"
+    assessment.detection.schemaCompatibility === "manual-review" ||
+    assessment.detection.schemaChanges.some(
+      (schema) =>
+        schema.classification === "manual-review" ||
+        schema.differences.some((item) => item.classification === "manual-review"),
+    )
   ) {
     assert.fail(
       "Manual-review changes require an explicit compatibility classification before synchronization",
