@@ -106,6 +106,17 @@ class Files(unittest.TestCase):
                      FIELD + ": SessionToken | undefined", FIELD + " = readToken()"):
             self.assertFalse(g.sensitive("src.js", text), text)
 
+    def test_javascript_references(self):
+        lhs = "const token" + " = "
+        for expression in ("opts?.authToken", "await loadToken()", "process.env.API_TOKEN ?? fallback"):
+            line = lhs + expression + ";"
+            self.assertFalse(g.sensitive("source.js", line))
+            self.assertTrue(g.sensitive("config.ini", line))
+            self.assertTrue(g.sensitive("source.ts", line + " " + FIELD + " = '" + VALUE + "'"))
+        for expression in ("'" + VALUE + "'", "process.env.API_TOKEN ?? '" + VALUE + "'",
+                           "process.env.API_TOKEN ?? 123456789", "await loadToken('" + VALUE + "')"):
+            self.assertTrue(g.sensitive("source.ts", lhs + expression + ";"))
+
     def test_sensitive_values(self):
         for path, text in [(".env.local", SECRET_LINE), ("config.yml", FIELD + ": " + VALUE),
                            ("test.js", FIELD + " = '" + VALUE + "'"),

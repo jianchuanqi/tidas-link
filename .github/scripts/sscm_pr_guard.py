@@ -125,6 +125,12 @@ MARKER = re.compile(
     r"\bBearer\s+[A-Za-z0-9_.-]{12,}")
 
 
+# Limit optional access, nullish fallback and awaited calls to references.
+JS_REF = r"[a-zA-Z_$][\w$]*(?:\??\.[a-zA-Z_$][\w$]*)*"
+JS_VALUE = re.compile(
+    rf"(?:await\s+{JS_REF}\(\s*\)|{JS_REF}(?:\s*\?\?\s*{JS_REF})?)(?=\s*(?:$|;|//))")
+
+
 def sensitive(path, text):
     if MARKER.search(text):
         return True
@@ -136,6 +142,8 @@ def sensitive(path, text):
                 continue
             if path.startswith(".github/workflows/") and re.fullmatch(
                     r"\$\{\{\s*(?:github\.token|secrets\.GITHUB_TOKEN)\s*\}\}", rhs):
+                continue
+            if source and not path.lower().endswith(".py") and JS_VALUE.match(rhs):
                 continue
             if source and re.match(
                     r"[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?=\s*(?:$|[;,(}\[)#]|//|\|\s*[A-Za-z_$]))", rhs):
