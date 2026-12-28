@@ -1,0 +1,110 @@
+name: SSCM PR guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions: {}
+
+env:
+  BASE: ${{ github.event.pull_request.base.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    outputs:
+      checked: ${{ steps.verify.outputs.checked }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select guard from main
+        run: |
+          set -euo pipefail
+          script=.github/scripts/sscm_pr_guard.py
+          source_sha=$BASE
+          entry=$(git ls-tree "$BASE" -- "$script")
+          if [[ -z "$entry" ]]; then
+            echo "::warning::First installation requires independent review"
+            source_sha=$HEAD_SHA
+          fi
+          git show "$source_sha:$script" > "$RUNNER_TEMP/guard.py"
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -IB "$RUNNER_TEMP/guard.py" history "$BASE" "$HEAD_SHA"
+          echo "checked=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      checked: ${{ steps.verify.outputs.checked }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: tidas-link
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jianchuanqi/tidas
+          ref: 073e18230c3f1c51440378fd5321e6ad0872e74d
+          fetch-depth: 0
+          path: tidas
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: wbcsd/data-exchange-protocol
+          ref: v3.0.3
+          path: pact
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.20.0
+      - id: verify
+        working-directory: tidas-link
+        env:
+          TIDAS_ROOT: ${{ github.workspace }}/tidas
+          PACT_ROOT: ${{ github.workspace }}/pact
+        run: |
+          set -euo pipefail
+          script=.github/scripts/sscm_pr_guard.py
+          source_sha=$BASE
+          entry=$(git ls-tree "$BASE" -- "$script")
+          if [[ -z "$entry" ]]; then source_sha=$HEAD_SHA; fi
+          git show "$source_sha:$script" > "$RUNNER_TEMP/guard.py"
+          python3 -IB "$RUNNER_TEMP/guard.py" core "$BASE" "$HEAD_SHA"
+          python3 -IB .github/scripts/test_sscm_pr_guard.py
+          echo "checked=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  result:
+    name: sscm-pr-guard
+    if: always()
+    needs: [history, core]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          HISTORY: ${{ needs.history.result }}
+          CORE: ${{ needs.core.result }}
+          HISTORY_SHA: ${{ needs.history.outputs.checked }}
+          CORE_SHA: ${{ needs.core.outputs.checked }}
+        run: |
+          set -euo pipefail
+          [[ "$HISTORY" == success && "$CORE" == success ]] || exit 1
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$HISTORY_SHA" == "$HEAD_SHA" && "$CORE_SHA" == "$HEAD_SHA" ]] || exit 1
