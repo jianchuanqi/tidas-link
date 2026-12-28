@@ -1,5 +1,4 @@
 """Read-only PR history checks and a separate, credential-free validation job."""
-import base64
 from collections import Counter
 import hashlib
 import json
@@ -9,7 +8,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import urllib.request
 
 REPO = "jianchuanqi/tidas-link"
 INSTALL = {
@@ -27,9 +25,9 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def git(*args, data=None, env=None):
+def git(*args, data=None):
     return subprocess.run(["git", *args], input=data, stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE, check=True, env=env).stdout
+                          stderr=subprocess.PIPE, check=True).stdout
 
 
 def oid(ref):
@@ -54,33 +52,7 @@ def check_pr(repo, base, head):
     return repo["pullRequests"]
 
 
-QUERY = """
-query($number:Int!, $after:String){
-  repository(owner:"jianchuanqi", name:"tidas-link"){
-    defaultBranchRef{name target{oid}}
-    pullRequest(number:$number){
-      state body baseRefName headRefName headRefOid headRepository{nameWithOwner}
-      closingIssuesReferences(first:2){totalCount nodes{number state repository{nameWithOwner}}}
-    }
-    pullRequests(states:[OPEN,CLOSED], first:100, after:$after, orderBy:{field:CREATED_AT,direction:ASC}){
-      totalCount pageInfo{hasNextPage endCursor} nodes{number headRefOid merged}
-    }
-  }
-}
-"""
-
-
-def page(number, after):
-    req = urllib.request.Request("https://api.github.com/graphql", json.dumps({
-        "query": QUERY, "variables": {"number": number, "after": after}
-    }).encode(), {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
-                  "Content-Type": "application/json"})
-    result = json.load(urllib.request.urlopen(req, timeout=40))
-    require(not result.get("errors"), "failed to read PR evidence")
-    return result["data"]["repository"]
-
-
-def inventory(number, base, head, read=page):
+def inventory(number, base, head, read):
     seen, cursors = {}, set()
     cursor = total = None
     while True:
@@ -100,20 +72,6 @@ def inventory(number, base, head, read=page):
         cursors.add(cursor)
     require(len(seen) == total and seen.pop(number, None) == head, "incomplete inventory")
     return seen
-
-
-def fetch_others(others):
-    auth = base64.b64encode(("x-access-token" + ":" + os.environ["GH_TOKEN"]).encode()).decode()
-    env = dict(os.environ, GIT_CONFIG_COUNT="1",
-               GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
-               GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + auth)
-    numbers = list(others)
-    for i in range(0, len(numbers), 80):
-        group = numbers[i:i + 80]
-        git("fetch", "--no-tags", "--no-recurse-submodules", "origin",
-            *(f"refs/pull/{n}/head:refs/guard/{n}" for n in group), env=env)
-        for n in group:
-            require(oid(f"refs/guard/{n}") == others[n], "other PR changed")
 
 
 def tree(commit):
@@ -160,7 +118,7 @@ KEY = re.compile(
     r"(?i)(?<![a-z0-9])(?:[a-z0-9]+[_-])*"
     r"(?:password|passwd|secret|token|(?:api|private|access|secret)[_-]?key|"
     r"(?:access|refresh|auth|github|bearer|id)[_-]?token|client[_-]?secret)"
-    r"""['"]?\s*(?::\s*(?:string|str|bytes)\s*)?(?:=(?![=>])|:)\s*""")
+    r"""['"]?\s*(?::\s*[a-z_$][\w$.]*(?:<[\w., ]+>)?\s*(?==))?(?:=(?![=>])|:)\s*""")
 MARKER = re.compile(
     r"(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[\w]{20,}|"
     r"AKIA[A-Z0-9]{16}|(?:https?|postgres(?:ql)?|mysql|mongodb)://[^\s/@]+:[^\s/@]+@|"
@@ -179,8 +137,8 @@ def sensitive(path, text):
             if path.startswith(".github/workflows/") and re.fullmatch(
                     r"\$\{\{\s*(?:github\.token|secrets\.GITHUB_TOKEN)\s*\}\}", rhs):
                 continue
-            if source and "=" in match.group() and re.match(
-                    r"[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?=\s*(?:$|[;,(}\[)#]|//))", rhs):
+            if source and re.match(
+                    r"[A-Za-z_$][\w$]*(?:\.[\w$]+)*(?=\s*(?:$|[;,(}\[)#]|//|\|\s*[A-Za-z_$]))", rhs):
                 continue
             return True
     return False
@@ -340,8 +298,10 @@ def main():
         require(event["repository"]["full_name"] == REPO and
                 event["pull_request"]["base"]["ref"] == "main" and
                 event["pull_request"]["head"]["repo"]["full_name"] == REPO, "wrong event")
-        others = inventory(event["number"], base, head)
-        fetch_others(others)
+        pages = json.loads((Path(os.environ["RUNNER_TEMP"]) / "pages.json").read_text())
+        others = inventory(event["number"], base, head, lambda n, cursor: pages[cursor or ""])
+        for n, sha in others.items():
+            require(oid(f"refs/guard/{n}") == sha, "other PR changed")
         history(base, head, others.values())
     elif mode == "core":
         core(base, head)

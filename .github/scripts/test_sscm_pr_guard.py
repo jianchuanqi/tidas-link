@@ -92,7 +92,8 @@ class Files(unittest.TestCase):
     def test_locks(self):
         for path in ("package-lock.json", "v2/package-lock.json", "engine/v1/yarn.lock"):
             self.assertFalse(g.generated(path))
-        for path in ("package-lock (1).json", "history/package-lock.json", "pkg/package-lock.json.2",
+        for path in ("package-lock (1).json", "inputs/historical/2/package-lock.json",
+                     "history/package-lock.json", "pkg/package-lock.json.2",
                      "2026-01-12/package-lock.json", "package-lock-old.json", "yarn.lock.bak"):
             self.assertTrue(g.generated(path), path)
 
@@ -100,7 +101,9 @@ class Files(unittest.TestCase):
         for text in (FIELD + " = configured", "const " + FIELD + " = secrets.key;",
                      "let x = 1; " + FIELD + " = anotherValue;", FIELD + ": str = example",
                      "const " + FIELD + ": string = readConfig()", "https://example.org/query",
-                     FIELD + " === other"):
+                     FIELD + " === other", "function f(" + FIELD + ": SessionToken) {}",
+                     FIELD + ": SessionToken = getToken()", FIELD + " = getToken(value)",
+                     FIELD + ": SessionToken | undefined", FIELD + " = readToken()"):
             self.assertFalse(g.sensitive("src.js", text), text)
 
     def test_sensitive_values(self):
@@ -130,6 +133,26 @@ class Proof(unittest.TestCase):
                 g.evidence(row + json.dumps({**counts, k: 2}))
         with self.assertRaises(ValueError):
             g.evidence(json.dumps(counts))
+
+    def test_empty_test_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            reporter = d / "events.cjs"
+            reporter.write_text(g.REPORTER)
+            original = d / "original.test.js"
+
+            def run():
+                return subprocess.run(["node", "--test", "--test-reporter=" + str(reporter)],
+                                      cwd=d, capture_output=True)
+
+            original.write_text('require("node:test")("required", () => {})')
+            expected = g.evidence(run().stdout)
+            original.write_text("")
+            replacement = run()
+            with self.assertRaises(ValueError):
+                g.compare(expected, g.evidence(replacement.stdout))
+            original.write_text('require("node:test").skip("required", () => {})')
+            self.assertNotEqual(run().returncode, 0)
 
     def test_result_job(self):
         workflow = SCRIPT.parents[1] / "workflows/sscm-pr-guard.yml"
