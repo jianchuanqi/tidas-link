@@ -149,3 +149,18 @@ test("data owner and result identity are required", () => {
       .length >= 2,
   );
 });
+
+test("only declared result types and positive reference quantities are valid", () => {
+  const payload = example("battery-cell-lci.json");
+  assert.equal(validatePayload({ ...payload, resultType: "unknown" }).valid, false);
+  for (const amount of ["0e1", "0.0e+5", "1.2e-3"]) {
+    payload.referenceQuantity.amount = amount;
+    assert.equal(validatePayload(payload).valid, amount === "1.2e-3", amount);
+  }
+});
+
+test("missing identifiers do not imply a self-reference", () => {
+  const result = validatePayload({ calculationInputs: [{}] });
+  assert.equal(result.schema.valid, false);
+  assert.deepEqual(result.semantic.errors, []);
+});

@@ -148,6 +148,8 @@ function validateLcaSemanticRules(payload) {
       inputIds.add(input.inputId);
     }
     if (
+      payload.resultId != null &&
+      payload.resultVersion != null &&
       input.sourceResult?.resultId === payload.resultId &&
       input.sourceResult?.resultVersion === payload.resultVersion
     ) {
@@ -175,6 +177,7 @@ function validateSemanticRules(payload) {
 
 function validatePayload(payload, context = schemaContext()) {
   const validators = {
+    __proto__: null,
     lci: context.validateLci,
     lcia: context.validateLcia,
   };
