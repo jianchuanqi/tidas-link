@@ -672,12 +672,62 @@ function argument(name) {
   return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
-function writeOutput(filePath, value) {
-  const text = `${JSON.stringify(value, null, 2)}\n`;
-  if (filePath) {
-    fs.writeFileSync(path.resolve(filePath), text);
-  } else {
-    process.stdout.write(text);
+function checkPaths(paths) {
+  const seen = new Set();
+  for (const name of paths.filter(Boolean)) {
+    const file = path.resolve(name);
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    const key = stat ? stat.dev + ":" + stat.ino
+      : path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
+    if (seen.has(key)) throw new Error("PACT file paths must be distinct");
+    seen.add(key);
+  }
+}
+
+function writeOutputs(entries) {
+  const outputs = entries.map(([file, value]) => ({
+    file: file && path.resolve(file),
+    text: JSON.stringify(value, null, 2) + "\n",
+  }));
+  const staged = [];
+  try {
+    for (const item of outputs) {
+      if (!item.file) continue;
+      const previous = fs.lstatSync(item.file, { throwIfNoEntry: false });
+      if (previous && !previous.isFile()) throw new Error("Expected a regular output file");
+      item.dir = fs.mkdtempSync(path.join(path.dirname(item.file), ".pact-"));
+      staged.push(item);
+      item.temp = path.join(item.dir, "new");
+      fs.writeFileSync(item.temp, item.text, { mode: 0o600 });
+      if (previous) {
+        item.backup = path.join(item.dir, "previous");
+        fs.linkSync(item.file, item.backup);
+      }
+    }
+    for (const item of staged) {
+      if (item.backup) fs.renameSync(item.temp, item.file);
+      else fs.linkSync(item.temp, item.file);
+      item.published = true;
+    }
+    for (const item of outputs) {
+      if (!item.file) fs.writeFileSync(1, item.text);
+    }
+  } catch (error) {
+    for (const item of staged.reverse()) {
+      if (!item.published) continue;
+      try {
+        if (item.backup) fs.renameSync(item.backup, item.file);
+        else fs.unlinkSync(item.file);
+      } catch (recovery) {
+        item.keep = true;
+        console.error("Check retained PACT files:", item.dir, recovery.message);
+      }
+    }
+    throw error;
+  } finally {
+    for (const item of staged) {
+      if (!item.keep) fs.rmSync(item.dir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -692,25 +742,23 @@ function runCli() {
     );
   }
 
+  checkPaths([inputPath, metadataPath, outputPath]);
   if (command === "import") {
     const converted = fromPact(readJson(path.resolve(inputPath)));
-    if (metadataPath) {
-      writeOutput(metadataPath, converted.bindingMetadata);
-    }
-    writeOutput(outputPath, converted.result);
+    const outputs = [[outputPath, converted.result]];
+    if (metadataPath) outputs.unshift([metadataPath, converted.bindingMetadata]);
+    writeOutputs(outputs);
     return;
   }
 
   if (!metadataPath) {
     throw new Error("PACT export requires --metadata <json>");
   }
-  writeOutput(
-    outputPath,
-    toPact(
-      readJson(path.resolve(inputPath)),
-      readJson(path.resolve(metadataPath)),
-    ),
+  const payload = toPact(
+    readJson(path.resolve(inputPath)),
+    readJson(path.resolve(metadataPath)),
   );
+  writeOutputs([[outputPath, payload]]);
 }
 
 if (require.main === module) {
