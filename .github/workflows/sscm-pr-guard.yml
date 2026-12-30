@@ -19,7 +19,7 @@ jobs:
       pull-requests: read
       issues: read
     outputs:
-      checked: ${{ steps.verify.outputs.checked }}
+      pair: ${{ steps.verify.outputs.pair }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,7 +115,8 @@ jobs:
           set -euo pipefail
           if printenv GH_TOKEN > /dev/null; then exit 1; fi
           python3 -IB "$RUNNER_TEMP/guard.py" history "$BASE" "$HEAD_SHA"
-          echo "checked=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          checked_head=$(git rev-parse HEAD)
+          echo "pair=$BASE:$checked_head" >> "$GITHUB_OUTPUT"
 
   core:
     needs: history
@@ -124,7 +125,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      checked: ${{ steps.verify.outputs.checked }}
+      pair: ${{ steps.verify.outputs.pair }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -162,7 +163,8 @@ jobs:
           git show "$source_sha:$script" > "$RUNNER_TEMP/guard.py"
           python3 -IB "$RUNNER_TEMP/guard.py" core "$BASE" "$HEAD_SHA"
           python3 -IB .github/scripts/test_sscm_pr_guard.py
-          echo "checked=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          checked_head=$(git rev-parse HEAD)
+          echo "pair=$BASE:$checked_head" >> "$GITHUB_OUTPUT"
 
   result:
     name: sscm-pr-guard
@@ -172,12 +174,17 @@ jobs:
     permissions: {}
     steps:
       - env:
-          HISTORY: ${{ needs.history.result }}
-          CORE: ${{ needs.core.result }}
-          HISTORY_SHA: ${{ needs.history.outputs.checked }}
-          CORE_SHA: ${{ needs.core.outputs.checked }}
+          SSCM_BASE: ${{ github.event.pull_request.base.sha }}
+          SSCM_HEAD: ${{ github.event.pull_request.head.sha }}
+          SSCM_HISTORY: ${{ needs.history.result }}
+          SSCM_TESTS: ${{ needs.core.result }}
+          SSCM_HISTORY_PAIR: ${{ needs.history.outputs.pair }}
+          SSCM_TEST_PAIR: ${{ needs.core.outputs.pair }}
+        shell: bash
         run: |
           set -euo pipefail
-          [[ "$HISTORY" == success && "$CORE" == success ]] || exit 1
-          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          [[ "$HISTORY_SHA" == "$HEAD_SHA" && "$CORE_SHA" == "$HEAD_SHA" ]] || exit 1
+          # SSCM verdict v1
+          [[ "$SSCM_BASE" =~ ^[0-9a-f]{40}$ && "$SSCM_HEAD" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          [[ "$SSCM_HISTORY" == success && "$SSCM_TESTS" == success ]] || exit 1
+          [[ "$SSCM_HISTORY_PAIR" == "$SSCM_BASE:$SSCM_HEAD" && "$SSCM_TEST_PAIR" == "$SSCM_BASE:$SSCM_HEAD" ]] || exit 1
+          # End SSCM verdict

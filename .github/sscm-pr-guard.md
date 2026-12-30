@@ -37,7 +37,8 @@ the PACT tag), then run:
 
 Only the history job uses a read-only token for PR metadata and Git history.
 It does not run business code. The result job requires both jobs to succeed
-on the event head. Changes to workflow files and the first installation
+and independently report the event’s exact main and head commits. Missing
+or mismatched pairs fail the check. Changes to workflow files and the first installation
 require independent inspection before merging. The script is read from
 main when present. Initial installation is limited to this note, the
 workflow, the script and its tests.
