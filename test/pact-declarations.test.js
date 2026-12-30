@@ -130,3 +130,29 @@ test("PACT export requires a whole cradle-to-gate result per declared unit", () 
   result.impactResults[0].lifeCycleStage = "assembly";
   assert.throws(() => convert(result), /stage/);
 });
+
+test("percentage limits apply before export and on import without rounding", () => {
+  for (const [group, field, pactField] of [
+    ["dataQuality", "primaryDataShare", "primaryDataShare"],
+    ["modeling", "excludedSharePercent", "exemptedEmissionsPercent"],
+  ]) {
+    const result = structuredClone(cell);
+    const error = new RegExp(field + " must be between");
+    for (const [value, expected] of [
+      [0, "0"], ["1e-400", "0." + "0".repeat(399) + "1"],
+      ["99.999999999999999999", "99.999999999999999999"],
+      ["100", "100"], ["0.01000E+4", "100"],
+    ]) {
+      result[group][field] = value;
+      const restored = fromPact(convert(result), context).result;
+      assert.equal(restored[group][field], expected);
+    }
+    for (const value of ["100000000000000000001e-18", "100.000000000000000001", "-1e-400"]) {
+      result[group][field] = value;
+      assert.throws(() => convert(result), error, value);
+    }
+    const payload = convert(cell);
+    payload.pcf[pactField] = "100.000000000000000001";
+    assert.throws(() => fromPact(payload, context), error);
+  }
+});

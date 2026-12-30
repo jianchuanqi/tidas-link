@@ -172,3 +172,17 @@ test("an undeclared result type matching an object method still requires schema 
   assert.equal(result.valid, false);
   assert.ok(result.schema.errors.some((error) => error.instancePath === "/resultType"));
 });
+
+test("item percentages share the exact inclusive bounds", () => {
+  const payload = example("battery-cell-pcf.json");
+  const item = payload.impactResults[0];
+  item.uncertainty = { confidenceLevelPercent: "000100.0000" };
+  item.dataQuality = { primaryDataShare: "0e10" };
+  assert.equal(validatePayload(payload).valid, true);
+  item.uncertainty.confidenceLevelPercent = "1.00000000000000000001e2";
+  item.dataQuality.primaryDataShare = 100.001;
+  assert.deepEqual(validatePayload(payload).semantic.errors.map((error) => error.instancePath), [
+    "/impactResults/0/uncertainty/confidenceLevelPercent",
+    "/impactResults/0/dataQuality/primaryDataShare",
+  ]);
+});
