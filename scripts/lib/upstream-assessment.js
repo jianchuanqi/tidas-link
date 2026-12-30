@@ -1,3 +1,4 @@
+const { isDeepStrictEqual } = require("node:util");
 const crypto = require("node:crypto");
 const { execFileSync, spawnSync } = require("node:child_process");
 
@@ -27,7 +28,6 @@ const CONSTRAINT_KEYS = new Set([
   "minimum",
   "multipleOf",
   "pattern",
-  "patternProperties",
   "required",
   "uniqueItems",
 ]);
@@ -235,23 +235,37 @@ function compareArray(before, after, pathParts) {
   ];
 }
 
-function isNamedEntry(pathParts) {
-  // A property can itself be named "properties" or "$defs".
-  let inMap = false;
-  for (let i = pathParts.length - 2; i >= 0; i--) {
-    if (pathParts[i] !== "properties" && pathParts[i] !== "$defs") break;
-    inMap = !inMap;
+// Only a schema can carry annotations. Map keys name schemas, and values
+// inside const or unknown extensions must never be mistaken for annotations.
+function keyRole(pathParts) {
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const parent = pathParts[i];
+    if (["properties", "definitions", "$defs", "patternProperties",
+         "dependencies", "dependentSchemas"].includes(parent)) {
+      i++;
+      if (i === pathParts.length - 1) return "name";
+    } else if (["allOf", "anyOf", "oneOf", "prefixItems", "items"].includes(parent) &&
+               Number.isInteger(pathParts[i + 1])) {
+      i++;
+    } else if (!["items", "additionalItems", "additionalProperties", "contains",
+                 "propertyNames", "not", "if", "then", "else"].includes(parent)) {
+      return "unknown";
+    }
   }
-  return inMap;
+  return "keyword";
 }
 
 function classifyKey(pathParts, change) {
   const key = pathParts.at(-1);
-  if (isNamedEntry(pathParts)) {
+  const role = keyRole(pathParts);
+  if (role === "name") {
+    if (["patternProperties", "dependencies", "dependentSchemas"].includes(pathParts.at(-2))) {
+      return "manual-review";
+    }
     return change === "added" ? "additive-compatible" : "breaking";
   }
   if (DOCUMENTATION_KEYS.has(key)) {
-    return "documentation-only";
+    return role === "keyword" ? "documentation-only" : "manual-review";
   }
   if (change === "changed") {
     return "breaking";
@@ -263,6 +277,11 @@ function classifyKey(pathParts, change) {
 }
 
 function compareJson(before, after, pathParts = []) {
+  const key = pathParts.at(-1);
+  if ((key === "examples" || key === "const") && keyRole(pathParts) !== "name") {
+    if (isDeepStrictEqual(before, after)) return [];
+    return [difference(pathParts, "changed", classifyKey(pathParts, "changed"), before, after)];
+  }
   if (Array.isArray(before) && Array.isArray(after)) {
     return compareArray(before, after, pathParts);
   }

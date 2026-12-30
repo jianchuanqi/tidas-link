@@ -6,7 +6,7 @@ const addFormats = require("ajv-formats");
 const YAML = require("yaml");
 
 const projectRoot = path.resolve(__dirname, "..", "..");
-const defaultPactRoot = "/Users/jianchuan/Dev/data-exchange-protocol";
+const defaultPactRoot = path.resolve(projectRoot, "..", "data-exchange-protocol");
 const pactOpenApiRelativePath = path.join("spec", "v3", "openapi.yaml");
 
 const schemaPaths = {

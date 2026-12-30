@@ -2,10 +2,13 @@
 
 ## 本地来源
 
+按照 [兼容基线](compatibility-baseline.json) 设置两个来源目录。单独调用 PACT 转换器且未设置
+`PACT_ROOT` 时，默认查找本仓同级的 `data-exchange-protocol` 目录。完整校验须显式设置两者。
+
 | 来源 | 用途 |
 | --- | --- |
-| `/Users/jianchuan/Dev/tidas/static/schemas/` | LCA 字段含义和对象引用 |
-| `/Users/jianchuan/Dev/data-exchange-protocol/spec/v3/` | PACT 字段、Schema、接口和事件要求 |
+| `$TIDAS_ROOT/static/schemas/` | LCA 字段含义和对象引用 |
+| `$PACT_ROOT/spec/v3/` | PACT 字段、Schema、接口和事件要求 |
 | WP03 供应链追溯研究工作区 | 多级结果组合和计算来源追溯需求 |
 
 ## 纳入判断

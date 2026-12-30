@@ -149,3 +149,40 @@ test("data owner and result identity are required", () => {
       .length >= 2,
   );
 });
+
+test("only declared result types and positive reference quantities are valid", () => {
+  const payload = example("battery-cell-lci.json");
+  assert.equal(validatePayload({ ...payload, resultType: "unknown" }).valid, false);
+  for (const amount of ["0e1", "0.0e+5", "1.2e-3"]) {
+    payload.referenceQuantity.amount = amount;
+    assert.equal(validatePayload(payload).valid, amount === "1.2e-3", amount);
+  }
+});
+
+test("missing identifiers do not imply a self-reference", () => {
+  const result = validatePayload({ calculationInputs: [{}] });
+  assert.equal(result.schema.valid, false);
+  assert.deepEqual(result.semantic.errors, []);
+});
+
+test("an undeclared result type matching an object method still requires schema validation", () => {
+  const payload = example("battery-cell-lci.json");
+  payload.resultType = "toString";
+  const result = validatePayload(payload);
+  assert.equal(result.valid, false);
+  assert.ok(result.schema.errors.some((error) => error.instancePath === "/resultType"));
+});
+
+test("item percentages share the exact inclusive bounds", () => {
+  const payload = example("battery-cell-pcf.json");
+  const item = payload.impactResults[0];
+  item.uncertainty = { confidenceLevelPercent: "000100.0000" };
+  item.dataQuality = { primaryDataShare: "0e10" };
+  assert.equal(validatePayload(payload).valid, true);
+  item.uncertainty.confidenceLevelPercent = "1.00000000000000000001e2";
+  item.dataQuality.primaryDataShare = 100.001;
+  assert.deepEqual(validatePayload(payload).semantic.errors.map((error) => error.instancePath), [
+    "/impactResults/0/uncertainty/confidenceLevelPercent",
+    "/impactResults/0/dataQuality/primaryDataShare",
+  ]);
+});

@@ -62,12 +62,26 @@ function checkPeriod(period, instancePath, errors) {
   }
 }
 
+function isPercentage(value) {
+  if (typeof value === "number") return value >= 0 && value <= 100;
+  if (typeof value !== "string") return false;
+  const match = /^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(value);
+  if (!match) return false;
+  const [, whole, fraction = "", exponent = "0"] = match;
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (!digits) return true;
+
+  // At three integer digits only exactly 100 is in range. Keep every
+  // significant digit and move the point without expanding the exponent.
+  const point = digits.length - fraction.length + Number(exponent);
+  return point < 3 || (point === 3 && /^10*$/.test(digits));
+}
+
 function checkPercentage(value, instancePath, errors) {
   if (value === undefined) {
     return;
   }
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric < 0 || numeric > 100) {
+  if (!isPercentage(value)) {
     errors.push(
       semanticError(instancePath, "must be between 0 and 100"),
     );
@@ -148,6 +162,8 @@ function validateLcaSemanticRules(payload) {
       inputIds.add(input.inputId);
     }
     if (
+      payload.resultId != null &&
+      payload.resultVersion != null &&
       input.sourceResult?.resultId === payload.resultId &&
       input.sourceResult?.resultVersion === payload.resultVersion
     ) {
@@ -175,6 +191,7 @@ function validateSemanticRules(payload) {
 
 function validatePayload(payload, context = schemaContext()) {
   const validators = {
+    __proto__: null,
     lci: context.validateLci,
     lcia: context.validateLcia,
   };

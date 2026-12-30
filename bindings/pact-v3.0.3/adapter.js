@@ -262,6 +262,10 @@ function checkSign(mapping, value) {
   }
 }
 
+function linkDecimal(value) {
+  return typeof value === "string" ? value.replace(/^\+/, "") : value;
+}
+
 function pactResults(pcf) {
   const output = {
     impactResults: [],
@@ -274,7 +278,7 @@ function pactResults(pcf) {
     checkSign(mapping, pcf[mapping.pactField]);
     const item = {
       resultItemId: mapping.resultItemId,
-      value: pcf[mapping.pactField],
+      value: linkDecimal(pcf[mapping.pactField]),
       unit: mapping.unit,
       indicator: mapping.indicator,
     };
@@ -401,9 +405,9 @@ function fromPact(payload, context = {}) {
     },
     referenceQuantity: {
       basis: "declared-unit",
-      amount: pcf.declaredUnitAmount,
+      amount: linkDecimal(pcf.declaredUnitAmount),
       unit: pcf.declaredUnitOfMeasurement,
-      massKg: pcf.productMassPerDeclaredUnit,
+      massKg: linkDecimal(pcf.productMassPerDeclaredUnit),
     },
     systemBoundary: {
       type: "cradle-to-gate",
@@ -428,15 +432,15 @@ function fromPact(payload, context = {}) {
       productOrSectorRules: productRules(pcf),
       allocationRulesDescription: pcf.allocationRulesDescription,
       cutOffRulesDescription: pcf.exemptedEmissionsDescription,
-      excludedSharePercent: pcf.exemptedEmissionsPercent,
+      excludedSharePercent: linkDecimal(pcf.exemptedEmissionsPercent),
       secondaryDataSources: pcf.secondaryEmissionFactorSources,
     },
     ...pactResults(pcf),
     dataQuality: {
-      primaryDataShare: pcf.primaryDataShare,
-      technologicalDQR: pcf.dqi?.technologicalDQR,
-      geographicalDQR: pcf.dqi?.geographicalDQR,
-      temporalDQR: pcf.dqi?.temporalDQR,
+      primaryDataShare: linkDecimal(pcf.primaryDataShare),
+      technologicalDQR: linkDecimal(pcf.dqi?.technologicalDQR),
+      geographicalDQR: linkDecimal(pcf.dqi?.geographicalDQR),
+      temporalDQR: linkDecimal(pcf.dqi?.temporalDQR),
     },
     verification: verificationFromPact(pcf.verification),
     limitations: payload.comment,
@@ -511,12 +515,15 @@ function exportResults(result) {
   return { ...values, ipccCharacterizationFactors: pactFactors(impacts) };
 }
 
-function convertUnit(item, unit, pactField) {
-  if (item.unit === unit) {
-    return typeof item.value === "string" && !/[eE]/.test(item.value)
-      ? item.value
-      : shiftDecimal(item.value, 0, pactField);
+function pactDecimal(value, field) {
+  if (value === undefined || (typeof value === "string" && !/[eE]/.test(value))) {
+    return value;
   }
+  return shiftDecimal(value, 0, field);
+}
+
+function convertUnit(item, unit, pactField) {
+  if (item.unit === unit) return pactDecimal(item.value, pactField);
   if (unit.startsWith("kg ")) {
     const quantity = unit.slice(2);
     if (item.unit === "g" + quantity) return shiftDecimal(item.value, -3, pactField);
@@ -570,6 +577,16 @@ function toPact(result, bindingMetadata, context = {}) {
   if (result.resultType !== "lcia" || result.profile !== "pcf") {
     throw new Error("PACT export requires a TIDAS Link PCF profile");
   }
+  const { type, includedStages, excludedStages } = result.systemBoundary;
+  if (type !== "cradle-to-gate" || result.referenceQuantity.basis !== "declared-unit") {
+    throw new Error("PACT export requires cradle-to-gate and declared-unit");
+  }
+  const staged = (item) => item.lifeCycleStage !== undefined || item.module !== undefined;
+  if (includedStages || excludedStages ||
+      result.impactResults.some(staged) ||
+      result.reportedParameters?.some(staged)) {
+    throw new Error("PACT cannot preserve structured stage declarations");
+  }
   if (!bindingMetadata?.specVersion || !bindingMetadata?.created) {
     throw new Error(
       "PACT export requires bindingMetadata.specVersion and bindingMetadata.created",
@@ -579,8 +596,8 @@ function toPact(result, bindingMetadata, context = {}) {
   const details = detailsFromResult(result);
   const pcf = compactObject({
     declaredUnitOfMeasurement: result.referenceQuantity.unit,
-    declaredUnitAmount: result.referenceQuantity.amount,
-    productMassPerDeclaredUnit: result.referenceQuantity.massKg,
+    declaredUnitAmount: pactDecimal(result.referenceQuantity.amount, "declaredUnitAmount"),
+    productMassPerDeclaredUnit: pactDecimal(result.referenceQuantity.massKg, "productMassPerDeclaredUnit"),
     referencePeriodStart: result.referencePeriod.start,
     referencePeriodEnd: result.referencePeriod.end,
     geographyRegionOrSubregion: result.geography?.regionOrSubregion,
@@ -598,7 +615,7 @@ function toPact(result, bindingMetadata, context = {}) {
       pactProductRules(result, details),
     ),
     exemptedEmissionsPercent:
-      result.modeling?.excludedSharePercent,
+      pactDecimal(result.modeling?.excludedSharePercent, "exemptedEmissionsPercent"),
     exemptedEmissionsDescription:
       result.modeling?.cutOffRulesDescription,
     allocationRulesDescription:
@@ -611,17 +628,17 @@ function toPact(result, bindingMetadata, context = {}) {
         }),
       ),
     ),
-    primaryDataShare: result.dataQuality?.primaryDataShare,
+    primaryDataShare: pactDecimal(result.dataQuality?.primaryDataShare, "primaryDataShare"),
     dqi:
       result.dataQuality?.technologicalDQR !== undefined &&
       result.dataQuality?.geographicalDQR !== undefined &&
       result.dataQuality?.temporalDQR !== undefined
         ? {
             technologicalDQR:
-              result.dataQuality.technologicalDQR,
+              pactDecimal(result.dataQuality.technologicalDQR, "technologicalDQR"),
             geographicalDQR:
-              result.dataQuality.geographicalDQR,
-            temporalDQR: result.dataQuality.temporalDQR,
+              pactDecimal(result.dataQuality.geographicalDQR, "geographicalDQR"),
+            temporalDQR: pactDecimal(result.dataQuality.temporalDQR, "temporalDQR"),
           }
         : undefined,
     verification: pactVerification(result.verification),
@@ -655,12 +672,62 @@ function argument(name) {
   return index >= 0 ? process.argv[index + 1] : undefined;
 }
 
-function writeOutput(filePath, value) {
-  const text = `${JSON.stringify(value, null, 2)}\n`;
-  if (filePath) {
-    fs.writeFileSync(path.resolve(filePath), text);
-  } else {
-    process.stdout.write(text);
+function checkPaths(paths) {
+  const seen = new Set();
+  for (const name of paths.filter(Boolean)) {
+    const file = path.resolve(name);
+    const stat = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    const key = stat ? stat.dev + ":" + stat.ino
+      : path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
+    if (seen.has(key)) throw new Error("PACT file paths must be distinct");
+    seen.add(key);
+  }
+}
+
+function writeOutputs(entries) {
+  const outputs = entries.map(([file, value]) => ({
+    file: file && path.resolve(file),
+    text: JSON.stringify(value, null, 2) + "\n",
+  }));
+  const staged = [];
+  try {
+    for (const item of outputs) {
+      if (!item.file) continue;
+      const previous = fs.lstatSync(item.file, { throwIfNoEntry: false });
+      if (previous && !previous.isFile()) throw new Error("Expected a regular output file");
+      item.dir = fs.mkdtempSync(path.join(path.dirname(item.file), ".pact-"));
+      staged.push(item);
+      item.temp = path.join(item.dir, "new");
+      fs.writeFileSync(item.temp, item.text, { mode: 0o600 });
+      if (previous) {
+        item.backup = path.join(item.dir, "previous");
+        fs.linkSync(item.file, item.backup);
+      }
+    }
+    for (const item of staged) {
+      if (item.backup) fs.renameSync(item.temp, item.file);
+      else fs.linkSync(item.temp, item.file);
+      item.published = true;
+    }
+    for (const item of outputs) {
+      if (!item.file) fs.writeFileSync(1, item.text);
+    }
+  } catch (error) {
+    for (const item of staged.reverse()) {
+      if (!item.published) continue;
+      try {
+        if (item.backup) fs.renameSync(item.backup, item.file);
+        else fs.unlinkSync(item.file);
+      } catch (recovery) {
+        item.keep = true;
+        console.error("Check retained PACT files:", item.dir, recovery.message);
+      }
+    }
+    throw error;
+  } finally {
+    for (const item of staged) {
+      if (!item.keep) fs.rmSync(item.dir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -675,25 +742,23 @@ function runCli() {
     );
   }
 
+  checkPaths([inputPath, metadataPath, outputPath]);
   if (command === "import") {
     const converted = fromPact(readJson(path.resolve(inputPath)));
-    if (metadataPath) {
-      writeOutput(metadataPath, converted.bindingMetadata);
-    }
-    writeOutput(outputPath, converted.result);
+    const outputs = [[outputPath, converted.result]];
+    if (metadataPath) outputs.unshift([metadataPath, converted.bindingMetadata]);
+    writeOutputs(outputs);
     return;
   }
 
   if (!metadataPath) {
     throw new Error("PACT export requires --metadata <json>");
   }
-  writeOutput(
-    outputPath,
-    toPact(
-      readJson(path.resolve(inputPath)),
-      readJson(path.resolve(metadataPath)),
-    ),
+  const payload = toPact(
+    readJson(path.resolve(inputPath)),
+    readJson(path.resolve(metadataPath)),
   );
+  writeOutputs([[outputPath, payload]]);
 }
 
 if (require.main === module) {
