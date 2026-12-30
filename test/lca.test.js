@@ -164,3 +164,11 @@ test("missing identifiers do not imply a self-reference", () => {
   assert.equal(result.schema.valid, false);
   assert.deepEqual(result.semantic.errors, []);
 });
+
+test("an undeclared result type matching an object method still requires schema validation", () => {
+  const payload = example("battery-cell-lci.json");
+  payload.resultType = "toString";
+  const result = validatePayload(payload);
+  assert.equal(result.valid, false);
+  assert.ok(result.schema.errors.some((error) => error.instancePath === "/resultType"));
+});
