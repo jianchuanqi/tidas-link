@@ -169,9 +169,18 @@ class Proof(unittest.TestCase):
         workflow = SCRIPT.parents[1] / "workflows/sscm-pr-guard.yml"
         script = workflow.read_text().split("        run: |\n")[-1]
         self.assertIn("set -euo pipefail", script)
-        evidence = dict(HEAD_SHA=HEAD, HISTORY="success", CORE="success", CORE_SHA=HEAD, HISTORY_SHA=HEAD)
-        for delta in ({}, {"CORE": "failure"}, {"HISTORY": "skipped"}, {"HISTORY_SHA": ""},
-                      {"CORE_SHA": BASE}, {"CORE": "cancelled"}):
+        pair = f"{BASE}:{HEAD}"
+        evidence = dict(SSCM_BASE=BASE, SSCM_HEAD=HEAD, SSCM_HISTORY="success",
+                        SSCM_TESTS="success", SSCM_HISTORY_PAIR=pair, SSCM_TEST_PAIR=pair)
+        cases = [{}]
+        for key in ("SSCM_HISTORY", "SSCM_TESTS"):
+            cases.extend({key: status} for status in ("failure", "skipped", "cancelled"))
+        for key in ("SSCM_HISTORY_PAIR", "SSCM_TEST_PAIR"):
+            cases.extend({key: value} for value in ("", f"{HEAD}:{HEAD}", f"{BASE}:{BASE}"))
+        for base, head in ((BASE[:-1], HEAD), (BASE, HEAD[:-1])):
+            cases.append(dict(SSCM_BASE=base, SSCM_HEAD=head, SSCM_HISTORY_PAIR=f"{base}:{head}",
+                              SSCM_TEST_PAIR=f"{base}:{head}"))
+        for delta in cases:
             rc = subprocess.run(["bash", "-c", script], env={**evidence, **delta}).returncode
             self.assertEqual(rc == 0, not delta, delta)
 
