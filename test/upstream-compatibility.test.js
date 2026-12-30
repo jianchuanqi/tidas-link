@@ -12,6 +12,7 @@ const {
   validateDecision,
 } = require("../scripts/assess-tidas-upstream");
 const {
+  createDraft7Validator,
   projectRoot,
   readJson,
 } = require("../scripts/lib/validators");
@@ -289,4 +290,22 @@ test("example edits are annotations but removing pattern rules needs review", ()
   }
   assert.equal(compareJson({ properties: { examples: true } },
     { properties: { examples: false } })[0].classification, "breaking");
+});
+
+test("Draft 7 named definitions and constant data retain their constraints", () => {
+  const reference = (type) => ({
+    definitions: { examples: { type } }, $ref: "#/definitions/examples",
+  });
+  for (const [before, after, value] of [
+    [reference("string"), reference("integer"), "cell"],
+    [{ const: { examples: [1] } }, { const: { examples: [2] } }, { examples: [1] }],
+  ]) {
+    assert.equal(createDraft7Validator(before)(value), true);
+    assert.equal(createDraft7Validator(after)(value), false);
+    assert.equal(compareJson(before, after)[0].classification, "breaking");
+  }
+  const annotated = (n) => ({ definitions: { examples: { allOf: [{ examples: [n] }] } } });
+  assert.equal(compareJson(annotated(1), annotated(2))[0].classification, "documentation-only");
+  const unknown = (n) => ({ custom: { examples: [n] } });
+  assert.equal(compareJson(unknown(1), unknown(2))[0].classification, "manual-review");
 });
