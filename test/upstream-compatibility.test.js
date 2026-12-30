@@ -277,3 +277,16 @@ for (const separate of [false, true]) {
     assert.doesNotThrow(() => validateDecision(assessment));
   });
 }
+
+test("example edits are annotations but removing pattern rules needs review", () => {
+  const before = { examples: [{ amount: 1 }] };
+  for (const examples of [[], [{ amount: 2 }]]) {
+    assert.equal(compareJson(before, { examples })[0].classification, "documentation-only");
+  }
+  const patterns = { patternProperties: { title: true } };
+  for (const after of [{}, { patternProperties: {} }]) {
+    assert.equal(compareJson(patterns, after)[0].classification, "manual-review");
+  }
+  assert.equal(compareJson({ properties: { examples: true } },
+    { properties: { examples: false } })[0].classification, "breaking");
+});

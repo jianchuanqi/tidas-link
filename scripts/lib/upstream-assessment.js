@@ -1,3 +1,4 @@
+const { isDeepStrictEqual } = require("node:util");
 const crypto = require("node:crypto");
 const { execFileSync, spawnSync } = require("node:child_process");
 
@@ -27,7 +28,6 @@ const CONSTRAINT_KEYS = new Set([
   "minimum",
   "multipleOf",
   "pattern",
-  "patternProperties",
   "required",
   "uniqueItems",
 ]);
@@ -239,7 +239,7 @@ function isNamedEntry(pathParts) {
   // A property can itself be named "properties" or "$defs".
   let inMap = false;
   for (let i = pathParts.length - 2; i >= 0; i--) {
-    if (pathParts[i] !== "properties" && pathParts[i] !== "$defs") break;
+    if (!["properties", "$defs", "patternProperties"].includes(pathParts[i])) break;
     inMap = !inMap;
   }
   return inMap;
@@ -247,6 +247,10 @@ function isNamedEntry(pathParts) {
 
 function classifyKey(pathParts, change) {
   const key = pathParts.at(-1);
+  // Pattern changes can narrow or widen acceptance depending on additionalProperties.
+  if (pathParts.at(-2) === "patternProperties" && isNamedEntry(pathParts)) {
+    return "manual-review";
+  }
   if (isNamedEntry(pathParts)) {
     return change === "added" ? "additive-compatible" : "breaking";
   }
@@ -263,6 +267,10 @@ function classifyKey(pathParts, change) {
 }
 
 function compareJson(before, after, pathParts = []) {
+  if (pathParts.at(-1) === "examples" && !isNamedEntry(pathParts)) {
+    return isDeepStrictEqual(before, after) ? [] :
+      [difference(pathParts, "changed", "documentation-only", before, after)];
+  }
   if (Array.isArray(before) && Array.isArray(after)) {
     return compareArray(before, after, pathParts);
   }
