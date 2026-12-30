@@ -31,18 +31,7 @@
   },
   "systemBoundary": {
     "type": "cradle-to-gate",
-    "description": "Raw-material supply, inbound transport, cell production, packaging, and outbound logistics to the customer gate are included. Use and end-of-life are excluded.",
-    "includedStages": [
-      "raw-material supply",
-      "inbound transport",
-      "cell production",
-      "packaging",
-      "outbound logistics"
-    ],
-    "excludedStages": [
-      "use",
-      "end-of-life"
-    ]
+    "description": "Raw-material supply, inbound transport, cell production, packaging, and outbound logistics to the customer gate are included. Use and end-of-life are excluded."
   },
   "referencePeriod": {
     "start": "2025-01-01T00:00:00Z",

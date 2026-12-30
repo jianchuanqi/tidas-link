@@ -110,3 +110,23 @@ test("use the same unique impact for amounts and factors in either order", () =>
     }
   }
 });
+
+test("PACT export requires a whole cradle-to-gate result per declared unit", () => {
+  for (const type of ["gate-to-gate", "cradle-to-grave"]) {
+    assert.throws(() => convert({ ...cell, systemBoundary: { type, description: "Test" } }), /cradle-to-gate/);
+  }
+  for (const field of ["includedStages", "excludedStages"]) {
+    const result = structuredClone(cell);
+    result.systemBoundary[field] = ["assembly"];
+    assert.throws(() => convert(result), /stage/);
+  }
+  const result = structuredClone(cell);
+  result.referenceQuantity.basis = "functional-unit";
+  assert.throws(() => convert(result), /declared-unit/);
+  result.referenceQuantity.basis = "declared-unit";
+  result.impactResults[0].module = "A1";
+  assert.throws(() => convert(result), /stage/);
+  delete result.impactResults[0].module;
+  result.impactResults[0].lifeCycleStage = "assembly";
+  assert.throws(() => convert(result), /stage/);
+});

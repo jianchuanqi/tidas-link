@@ -294,3 +294,25 @@ test("capture, removals and uptake require nonpositive CO2 equivalents", () => {
     }
   }
 });
+
+test("PACT decimals preserve scale and accept numeric Link declarations", () => {
+  const source = officialExample(1);
+  source.pcf.pcfExcludingBiogenicUptake = "+74.20";
+  source.pcf.declaredUnitAmount = "+1.00";
+  source.pcf.dqi.temporalDQR = "+2.40";
+  const { result, bindingMetadata } = fromPact(source);
+  assert.equal(result.referenceQuantity.amount, "1.00");
+  assert.equal(result.dataQuality.temporalDQR, "2.40");
+  Object.assign(result.referenceQuantity, { amount: 1, massKg: "8.2e-1" });
+  result.modeling.excludedSharePercent = 0;
+  Object.assign(result.dataQuality, {
+    primaryDataShare: 50, technologicalDQR: 1, geographicalDQR: 2, temporalDQR: 3,
+  });
+  const { pcf } = toPact(result, bindingMetadata);
+  assert.equal(pcf.pcfExcludingBiogenicUptake, "74.20");
+  assert.equal(pcf.declaredUnitAmount, "1");
+  assert.equal(pcf.productMassPerDeclaredUnit, "0.82");
+  assert.equal(pcf.exemptedEmissionsPercent, "0");
+  assert.equal(pcf.primaryDataShare, "50");
+  assert.deepEqual(pcf.dqi, { technologicalDQR: "1", geographicalDQR: "2", temporalDQR: "3" });
+});
